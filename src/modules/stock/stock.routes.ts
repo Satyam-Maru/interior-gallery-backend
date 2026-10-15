@@ -5,6 +5,8 @@ import {
   updateBillSchema,
   createPaymentSchema,
   getBillsQuerySchema,
+  createPartyTransactionSchema,
+  getPartyTransactionsQuerySchema,
 } from './stock.schema';
 import {
   createBillHandler,
@@ -13,6 +15,8 @@ import {
   getBillByIdHandler,
   createPaymentHandler,
   getOutstandingHandler,
+  createPartyTransactionHandler,
+  getPartyTransactionsHandler,
 } from './stock.controller';
 
 export default async function billRoutes(fastify: FastifyInstance) {
@@ -44,4 +48,14 @@ export default async function billRoutes(fastify: FastifyInstance) {
   // GET /api/v1/bills/outstanding/:partyId — get outstanding for a party
   server.get('/outstanding/:partyId', getOutstandingHandler);
   server.get('/outstanding/entity/:entityId', getOutstandingHandler);
+
+  // POST /api/v1/bills/party-transactions — record a standalone payment/discount
+  server.post('/party-transactions', {
+    schema: { body: createPartyTransactionSchema },
+  }, createPartyTransactionHandler);
+
+  // GET /api/v1/bills/party-transactions — fetch all party transactions for ledger
+  server.get('/party-transactions', {
+    schema: { querystring: getPartyTransactionsQuerySchema },
+  }, getPartyTransactionsHandler);
 }

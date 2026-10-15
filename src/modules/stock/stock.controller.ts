@@ -5,6 +5,8 @@ import {
   UpdateBillInput,
   CreatePaymentInput,
   GetBillsQuery,
+  CreatePartyTransactionInput,
+  GetPartyTransactionsQuery,
 } from './stock.schema';
 
 // ---------------------------------------------------------------------------
@@ -111,5 +113,39 @@ export const getOutstandingHandler = async (
   } catch (error: any) {
     request.log.error(error);
     return reply.code(500).send({ error: 'Failed to fetch outstanding balance' });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Create a standalone party transaction (payment / discount)
+// ---------------------------------------------------------------------------
+export const createPartyTransactionHandler = async (
+  request: FastifyRequest<{ Body: CreatePartyTransactionInput }>,
+  reply: FastifyReply
+) => {
+  const service = new BillService(request.server);
+  try {
+    const txn = await service.createPartyTransaction(request.body);
+    return reply.code(201).send(txn);
+  } catch (error: any) {
+    request.log.error(error);
+    return reply.code(400).send({ error: error.message });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Get party transactions for ledger display
+// ---------------------------------------------------------------------------
+export const getPartyTransactionsHandler = async (
+  request: FastifyRequest<{ Querystring: GetPartyTransactionsQuery }>,
+  reply: FastifyReply
+) => {
+  const service = new BillService(request.server);
+  try {
+    const txns = await service.getPartyTransactions(request.query);
+    return reply.send(txns);
+  } catch (error: any) {
+    request.log.error(error);
+    return reply.code(500).send({ error: 'Failed to fetch party transactions' });
   }
 };

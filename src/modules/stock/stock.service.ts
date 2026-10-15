@@ -1,5 +1,12 @@
 import { FastifyInstance } from 'fastify';
-import { CreateBillInput, UpdateBillInput, CreatePaymentInput, GetBillsQuery } from './stock.schema';
+import {
+  CreateBillInput,
+  UpdateBillInput,
+  CreatePaymentInput,
+  GetBillsQuery,
+  CreatePartyTransactionInput,
+  GetPartyTransactionsQuery,
+} from './stock.schema';
 
 export class BillService {
   constructor(private fastify: FastifyInstance) {}
@@ -722,5 +729,68 @@ export class BillService {
 
   async getOutstandingByEntity(entityId: number, companyId: string) {
     return this.getOutstandingByParty(entityId, companyId);
+  }
+
+  // -------------------------------------------------------------------------
+  // Create a standalone party transaction (payment / discount)
+  // -------------------------------------------------------------------------
+  async createPartyTransaction(data: CreatePartyTransactionInput) {
+    const { supabase } = this.fastify;
+
+    const payload: any = {
+      company_id: data.company_id,
+      party_id: data.party_id,
+      type: data.type,
+      amount: data.amount,
+      transaction_date: data.transaction_date ?? new Date().toISOString(),
+      note: data.note ?? null,
+    };
+
+    if (data.type === 'payment') {
+      payload.payment_mode = data.payment_mode || 'cash';
+    }
+
+    let { data: txn, error } = await supabase
+      .from('party_transactions')
+      .insert(payload)
+      .select()
+      .single();
+
+    // Fallback if payment_mode column does not exist yet in Supabase
+    if (error && error.message?.includes('payment_mode')) {
+      delete payload.payment_mode;
+      const retry = await supabase
+        .from('party_transactions')
+        .insert(payload)
+        .select()
+        .single();
+      txn = retry.data;
+      error = retry.error;
+    }
+
+    if (error) throw error;
+    return txn;
+  }
+
+  // -------------------------------------------------------------------------
+  // Get party transactions for a party (for ledger display)
+  // -------------------------------------------------------------------------
+  async getPartyTransactions(query: GetPartyTransactionsQuery) {
+    const { supabase } = this.fastify;
+
+    let q = supabase
+      .from('party_transactions')
+      .select('*')
+      .eq('company_id', query.company_id)
+      .eq('party_id', query.party_id)
+      .order('transaction_date', { ascending: false });
+
+    if (query.endDate) {
+      q = q.lte('transaction_date', query.endDate);
+    }
+
+    const { data, error } = await q;
+    if (error) throw error;
+    return data ?? [];
   }
 }

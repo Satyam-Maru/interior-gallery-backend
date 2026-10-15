@@ -79,6 +79,29 @@ export const createPaymentSchema = z.object({
 export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
 
 // ---------------------------------------------------------------------------
+// Party Transaction (standalone payment or discount not tied to a bill)
+// ---------------------------------------------------------------------------
+export const createPartyTransactionSchema = z.object({
+  company_id: z.enum(['acp', 'handles', 'interior']),
+  party_id: z.number().int().positive(),
+  type: z.enum(['payment', 'discount']),
+  amount: z.number().positive(),
+  payment_mode: z.string().optional(),
+  transaction_date: z.string().datetime().optional(),
+  note: z.string().optional(),
+});
+
+export type CreatePartyTransactionInput = z.infer<typeof createPartyTransactionSchema>;
+
+export const getPartyTransactionsQuerySchema = z.object({
+  company_id: z.enum(['acp', 'handles', 'interior']),
+  party_id: z.string(),
+  endDate: z.string().optional(),
+});
+
+export type GetPartyTransactionsQuery = z.infer<typeof getPartyTransactionsQuerySchema>;
+
+// ---------------------------------------------------------------------------
 // Query filters for listing bills
 // ---------------------------------------------------------------------------
 export const getBillsQuerySchema = z.object({
