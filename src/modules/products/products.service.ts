@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { CreateProductInput } from './products.schema';
+import { withDisplayName } from '../../utils/productDisplay';
 
 export class ProductService {
   constructor(private fastify: FastifyInstance) {}
@@ -12,7 +13,7 @@ export class ProductService {
       .single();
 
     if (error) throw error;
-    return product;
+    return withDisplayName(product);
   }
 
   async getAllProducts(companyId: string) {
@@ -23,7 +24,7 @@ export class ProductService {
       .order('name');
 
     if (error) throw error;
-    return data;
+    return (data ?? []).map((p: any) => withDisplayName(p));
   }
 
   async updateProduct(id: number, data: Partial<CreateProductInput>, companyId: string) {
@@ -38,6 +39,6 @@ export class ProductService {
       .single();
 
     if (error) throw error;
-    return product;
+    return withDisplayName(product);
   }
 }

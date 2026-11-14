@@ -7,6 +7,7 @@ export const createProductSchema = z.object({
   quantity: z.number().min(0).default(0),
   category_id: z.number().int(),
   code: z.string().optional(),
+  size: z.string().regex(/^\d+(\.\d+)?,\d+(\.\d+)?$/).nullable().optional(),
   company_id: z.enum(['acp', 'handles', 'interior']),
 });
 
@@ -23,4 +24,5 @@ export const productResponseSchema = z.object({
   quantity: z.number(),
   category_id: z.number(),
   code: z.string().nullable(),
+  size: z.string().nullable(),
 });

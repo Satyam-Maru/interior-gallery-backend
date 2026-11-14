@@ -51,7 +51,7 @@ export class BillService {
     if (data.original_bill_id) {
       const { data: originalBill, error: origError } = await supabase
         .from('bills')
-        .select('id, type, party_id, bill_items(*, products(name))')
+        .select('id, type, party_id, bill_items(*, products(name, size))')
         .eq('id', data.original_bill_id)
         .single();
 
@@ -255,7 +255,7 @@ export class BillService {
     const { data: fullBill, error: fullBillError } = await supabase
       .from('bills')
       .select(
-        `*, parties(name), bill_items(*, products(name))`
+        `*, parties(name), bill_items(*, products(name, size))`
       )
       .eq('id', bill.id)
       .single();
@@ -327,7 +327,7 @@ export class BillService {
       if (currentBill.original_bill_id) {
         const { data: origBill } = await supabase
           .from('bills')
-          .select('id, bill_items(*, products(name))')
+          .select('id, bill_items(*, products(name, size))')
           .eq('id', currentBill.original_bill_id)
           .single();
 
