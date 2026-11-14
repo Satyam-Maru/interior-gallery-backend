@@ -19,6 +19,19 @@ export class BillService {
     return discounts.reduce((acc, pct) => acc * (1 - pct / 100), amount);
   }
 
+  // Net = discounted total + CGST + SGST (on discounted total) + freight
+  private computeNetAmount(
+    total: number,
+    discounts: number[],
+    extra: { is_gst_bill?: boolean | null; cgst_percent?: number | null; sgst_percent?: number | null; freight_charges?: number | null }
+  ): number {
+    const afterDiscount = this.applyDiscounts(total, discounts);
+    const gstPct = extra.is_gst_bill
+      ? Number(extra.cgst_percent ?? 0) + Number(extra.sgst_percent ?? 0)
+      : 0;
+    return afterDiscount + afterDiscount * (gstPct / 100) + Number(extra.freight_charges ?? 0);
+  }
+
   // -------------------------------------------------------------------------
   // Create Bill (purchase | sell | purchase_return | sell_return)
   // -------------------------------------------------------------------------
@@ -154,7 +167,16 @@ export class BillService {
       (acc, i) => acc + i.sub_total,
       0
     );
-    const netAmount = this.applyDiscounts(totalAmount, data.discounts);
+    const isGst = data.is_gst_bill ?? false;
+    const cgstPercent = isGst ? data.cgst_percent ?? 0 : 0;
+    const sgstPercent = isGst ? data.sgst_percent ?? 0 : 0;
+    const freightCharges = data.freight_charges ?? 0;
+    const netAmount = this.computeNetAmount(totalAmount, data.discounts, {
+      is_gst_bill: isGst,
+      cgst_percent: cgstPercent,
+      sgst_percent: sgstPercent,
+      freight_charges: freightCharges,
+    });
 
     // --- Insert bill ---
     const { data: bill, error: billError } = await supabase
@@ -169,6 +191,11 @@ export class BillService {
         discounts: data.discounts,
         net_amount: netAmount,
         note: data.note ?? null,
+        is_gst_bill: isGst,
+        cgst_percent: cgstPercent,
+        sgst_percent: sgstPercent,
+        invoice_number: data.invoice_number ?? null,
+        freight_charges: freightCharges,
       })
       .select()
       .single();
@@ -416,7 +443,7 @@ export class BillService {
       }));
 
       const totalAmount = itemsWithSubtotal.reduce((acc, i) => acc + i.sub_total, 0);
-      const netAmount = this.applyDiscounts(totalAmount, discounts);
+      const netAmount = this.computeNetAmount(totalAmount, discounts, currentBill);
 
       // Apply product stock updates
       for (const update of stockUpdates) {
@@ -468,7 +495,7 @@ export class BillService {
     } else {
       // Items not provided, just update metadata & discounts
       const totalAmount = Number(currentBill.total_amount);
-      const netAmount = this.applyDiscounts(totalAmount, discounts);
+      const netAmount = this.computeNetAmount(totalAmount, discounts, currentBill);
 
       const { error: billUpdateErr } = await supabase
         .from('bills')
@@ -566,7 +593,7 @@ export class BillService {
     // Query all return bills linked to this bill (same company guaranteed via FK)
     const { data: returnBills, error: retError } = await supabase
       .from('bills')
-      .select('id, bill_date, type, total_amount, discounts, net_amount, note, company_bill_no, bill_items(*, products(*))')
+      .select('id, bill_date, type, total_amount, discounts, net_amount, note, company_bill_no, is_gst_bill, cgst_percent, sgst_percent, invoice_number, freight_charges, bill_items(*, products(*))')
       .eq('original_bill_id', id)
       .order('bill_date', { ascending: false });
 

@@ -42,6 +42,13 @@ export const createBillSchema = z.object({
   bill_date: z.string().datetime().optional(),
 
   note: z.string().optional(),
+
+  /** GST / invoice / freight (applied after discounts) */
+  is_gst_bill: z.boolean().optional(),
+  cgst_percent: z.number().min(0).max(100).optional(),
+  sgst_percent: z.number().min(0).max(100).optional(),
+  invoice_number: z.string().optional(),
+  freight_charges: z.number().min(0).optional(),
 }).refine(data => data.party_id !== undefined || data.entity_id !== undefined, {
   message: 'party_id is required',
 });

@@ -8,15 +8,15 @@ export class EntityService extends PartyService {
     super(fastify);
   }
 
-  async getAllEntities() {
-    return this.getAllParties();
+  async getAllEntities(companyId: string) {
+    return this.getAllParties(companyId);
   }
 
   async createEntity(data: any) {
     return this.createParty(data);
   }
 
-  async updateEntity(id: number, data: any) {
-    return this.updateParty(id, data);
+  async updateEntity(id: number, data: any, companyId: string) {
+    return this.updateParty(id, data, companyId);
   }
 }

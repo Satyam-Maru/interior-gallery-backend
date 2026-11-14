@@ -27,9 +27,11 @@ export class ProductService {
   }
 
   async updateProduct(id: number, data: Partial<CreateProductInput>, companyId: string) {
+    // company_id is only used for scoping; never let an update move a product to another company
+    const { company_id: _ignored, ...updates } = data;
     const { data: product, error } = await this.fastify.supabase
       .from('products')
-      .update(data)
+      .update(updates)
       .eq('id', id)
       .eq('company_id', companyId)
       .select()
