@@ -524,7 +524,8 @@ export class BillService {
         `*, parties(*), bill_items(*, products(*))`
       )
       .eq('company_id', filters.company_id)
-      .order('bill_date', { ascending: false });
+      .order('bill_date', { ascending: false })
+      .order('id', { ascending: false });
 
     if (filters?.type) {
       query = query.eq('type', filters.type);
@@ -539,16 +540,27 @@ export class BillService {
     if (filters?.endDate) {
       query = query.lte('bill_date', filters.endDate);
     }
+    if (filters?.limit !== undefined) {
+      const offset = filters.offset ?? 0;
+      query = query.range(offset, offset + filters.limit - 1);
+    }
 
     const { data, error } = await query;
     if (error) throw error;
 
-    // Fetch return totals scoped to this company
+    const rows = data ?? [];
+    if (rows.length === 0) {
+      return [];
+    }
+
+    const billIds = rows.map((b: any) => b.id);
+
+    // Fetch return totals only for the returned bills
     const { data: allReturns } = await this.fastify.supabase
       .from('bills')
       .select('id, original_bill_id, net_amount')
       .eq('company_id', filters.company_id)
-      .not('original_bill_id', 'is', null);
+      .in('original_bill_id', billIds);
 
     const returnsByOrigId = new Map<number, { total: number; count: number }>();
     for (const ret of allReturns ?? []) {
@@ -560,7 +572,7 @@ export class BillService {
       }
     }
 
-    const enrichedBills = (data ?? []).map((b: any) => {
+    const enrichedBills = rows.map((b: any) => {
       const retInfo = returnsByOrigId.get(b.id) || { total: 0, count: 0 };
       const adjusted = Math.max(0, Number(b.net_amount) - retInfo.total);
       return {
@@ -773,7 +785,7 @@ export class BillService {
       note: data.note ?? null,
     };
 
-    if (data.type === 'payment') {
+    if (data.type === 'payment' || data.type === 'payment_send') {
       payload.payment_mode = data.payment_mode || 'cash';
     }
 

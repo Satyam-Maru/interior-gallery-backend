@@ -91,7 +91,7 @@ export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
 export const createPartyTransactionSchema = z.object({
   company_id: z.enum(['acp', 'handles', 'interior']),
   party_id: z.number().int().positive(),
-  type: z.enum(['payment', 'discount']),
+  type: z.enum(['payment', 'payment_send', 'discount']),
   amount: z.number().positive(),
   payment_mode: z.string().optional(),
   transaction_date: z.string().datetime().optional(),
@@ -118,6 +118,8 @@ export const getBillsQuerySchema = z.object({
   entity_id: z.string().optional(),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
+  limit: z.coerce.number().int().positive().max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 
 export type GetBillsQuery = z.infer<typeof getBillsQuerySchema>;
