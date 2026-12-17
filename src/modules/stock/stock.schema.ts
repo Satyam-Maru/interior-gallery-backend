@@ -25,8 +25,8 @@ export const createBillSchema = z.object({
   party_id: z.number().int().positive().optional(),
   entity_id: z.number().int().positive().optional(),
 
-  /** Required for returns — must reference the original bill */
-  original_bill_id: z.number().int().positive().optional(),
+  /** Optional reference to an original bill for returns */
+  original_bill_id: z.number().int().positive().nullable().optional(),
 
   /** At least one product line item */
   items: z.array(billItemSchema).min(1, 'At least one item is required'),
@@ -49,6 +49,7 @@ export const createBillSchema = z.object({
   sgst_percent: z.number().min(0).max(100).optional(),
   invoice_number: z.string().optional(),
   freight_charges: z.number().min(0).optional(),
+  round_off: z.number().optional(),
 }).refine(data => data.party_id !== undefined || data.entity_id !== undefined, {
   message: 'party_id is required',
 });
@@ -65,6 +66,7 @@ export const updateBillSchema = z.object({
   note: z.string().nullable().optional(),
   items: z.array(billItemSchema).min(1, 'At least one item is required').optional(),
   discounts: z.array(z.number().min(0).max(100)).optional(),
+  round_off: z.number().optional(),
 });
 
 export type UpdateBillInput = z.infer<typeof updateBillSchema>;

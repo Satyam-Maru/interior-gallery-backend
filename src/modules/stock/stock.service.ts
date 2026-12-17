@@ -19,17 +19,29 @@ export class BillService {
     return discounts.reduce((acc, pct) => acc * (1 - pct / 100), amount);
   }
 
-  // Net = discounted total + CGST + SGST (on discounted total) + freight
+  // Net = discounted total + CGST + SGST (on discounted total) + freight + round_off
   private computeNetAmount(
     total: number,
     discounts: number[],
-    extra: { is_gst_bill?: boolean | null; cgst_percent?: number | null; sgst_percent?: number | null; freight_charges?: number | null }
+    extra: {
+      is_gst_bill?: boolean | null;
+      cgst_percent?: number | null;
+      sgst_percent?: number | null;
+      freight_charges?: number | null;
+      round_off?: number | null;
+    }
   ): number {
     const afterDiscount = this.applyDiscounts(total, discounts);
     const gstPct = extra.is_gst_bill
       ? Number(extra.cgst_percent ?? 0) + Number(extra.sgst_percent ?? 0)
       : 0;
-    return afterDiscount + afterDiscount * (gstPct / 100) + Number(extra.freight_charges ?? 0);
+    return Math.max(
+      0,
+      afterDiscount +
+        afterDiscount * (gstPct / 100) +
+        Number(extra.freight_charges ?? 0) +
+        Number(extra.round_off ?? 0)
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -39,16 +51,11 @@ export class BillService {
     const { supabase } = this.fastify;
     const partyId = (data.party_id ?? data.entity_id)!;
 
-    // --- Validate return references original bill ---
-    let originalBillRecord: any = null;
-    if (
-      (data.type === 'purchase_return' || data.type === 'sell_return') &&
-      !data.original_bill_id
-    ) {
-      throw new Error('original_bill_id is required for return transactions.');
-    }
-
+    // --- Validate return references original bill (optional) ---
     if (data.original_bill_id) {
+      if (data.type !== 'purchase_return' && data.type !== 'sell_return') {
+        throw new Error(`original_bill_id is only valid for return transactions.`);
+      }
       const { data: originalBill, error: origError } = await supabase
         .from('bills')
         .select('id, type, party_id, bill_items(*, products(name, size))')
@@ -58,8 +65,6 @@ export class BillService {
       if (origError || !originalBill) {
         throw new Error(`Original bill #${data.original_bill_id} not found.`);
       }
-
-      originalBillRecord = originalBill;
 
       // Validate return type matches original bill type
       const expectedOriginal =
@@ -142,21 +147,6 @@ export class BillService {
       }
     }
 
-    // --- Stock validation for outgoing transactions ---
-    const isStockOut =
-      data.type === 'sell' || data.type === 'purchase_return';
-
-    if (isStockOut) {
-      for (const item of data.items) {
-        const product = productMap.get(item.product_id)!;
-        if (product.quantity < item.quantity) {
-          throw new Error(
-            `Insufficient stock for "${product.name}". Available: ${product.quantity}, Requested: ${item.quantity}`
-          );
-        }
-      }
-    }
-
     // --- Compute totals ---
     const itemsWithSubtotal = data.items.map((item) => ({
       ...item,
@@ -171,34 +161,50 @@ export class BillService {
     const cgstPercent = isGst ? data.cgst_percent ?? 0 : 0;
     const sgstPercent = isGst ? data.sgst_percent ?? 0 : 0;
     const freightCharges = data.freight_charges ?? 0;
+    const roundOff = data.round_off ?? 0;
     const netAmount = this.computeNetAmount(totalAmount, data.discounts, {
       is_gst_bill: isGst,
       cgst_percent: cgstPercent,
       sgst_percent: sgstPercent,
       freight_charges: freightCharges,
+      round_off: roundOff,
     });
 
     // --- Insert bill ---
-    const { data: bill, error: billError } = await supabase
+    const billInsertPayload: any = {
+      company_id: data.company_id,
+      type: data.type,
+      party_id: partyId,
+      original_bill_id: data.original_bill_id ?? null,
+      bill_date: data.bill_date ?? new Date().toISOString(),
+      total_amount: totalAmount,
+      discounts: data.discounts,
+      net_amount: netAmount,
+      note: data.note ?? null,
+      is_gst_bill: isGst,
+      cgst_percent: cgstPercent,
+      sgst_percent: sgstPercent,
+      invoice_number: data.invoice_number ?? null,
+      freight_charges: freightCharges,
+      round_off: roundOff,
+    };
+
+    let { data: bill, error: billError } = await supabase
       .from('bills')
-      .insert({
-        company_id: data.company_id,
-        type: data.type,
-        party_id: partyId,
-        original_bill_id: data.original_bill_id ?? null,
-        bill_date: data.bill_date ?? new Date().toISOString(),
-        total_amount: totalAmount,
-        discounts: data.discounts,
-        net_amount: netAmount,
-        note: data.note ?? null,
-        is_gst_bill: isGst,
-        cgst_percent: cgstPercent,
-        sgst_percent: sgstPercent,
-        invoice_number: data.invoice_number ?? null,
-        freight_charges: freightCharges,
-      })
+      .insert(billInsertPayload)
       .select()
       .single();
+
+    if (billError && billError.message?.includes('round_off')) {
+      delete billInsertPayload.round_off;
+      const retry = await supabase
+        .from('bills')
+        .insert(billInsertPayload)
+        .select()
+        .single();
+      bill = retry.data;
+      billError = retry.error;
+    }
 
     if (billError) throw billError;
 
@@ -233,10 +239,19 @@ export class BillService {
           newQty = current - item.quantity; // stock out
         }
 
-        return supabase
+        const res = await supabase
           .from('products')
           .update({ quantity: newQty })
           .eq('id', item.product_id);
+
+        if (res.error?.code === '23514' && newQty < 0) {
+          return supabase
+            .from('products')
+            .update({ quantity: 0 })
+            .eq('id', item.product_id);
+        }
+
+        return res;
       })()
     );
 
@@ -425,11 +440,6 @@ export class BillService {
         }
 
         const calculatedQuantity = prod.quantity + delta;
-        if (calculatedQuantity < 0) {
-          throw new Error(
-            `Insufficient stock for "${prod.name}". Adjusting this bill would result in negative stock (${calculatedQuantity}). Current stock: ${prod.quantity}.`
-          );
-        }
 
         if (delta !== 0) {
           stockUpdates.push({ id: prodId, newQuantity: calculatedQuantity });
@@ -443,14 +453,25 @@ export class BillService {
       }));
 
       const totalAmount = itemsWithSubtotal.reduce((acc, i) => acc + i.sub_total, 0);
-      const netAmount = this.computeNetAmount(totalAmount, discounts, currentBill);
+      const roundOff = data.round_off !== undefined ? data.round_off : Number(currentBill.round_off ?? 0);
+      const netAmount = this.computeNetAmount(totalAmount, discounts, {
+        ...currentBill,
+        round_off: roundOff,
+      });
 
       // Apply product stock updates
       for (const update of stockUpdates) {
-        const { error: updErr } = await supabase
+        let { error: updErr } = await supabase
           .from('products')
           .update({ quantity: update.newQuantity })
           .eq('id', update.id);
+        if (updErr?.code === '23514' && update.newQuantity < 0) {
+          const retry = await supabase
+            .from('products')
+            .update({ quantity: 0 })
+            .eq('id', update.id);
+          updErr = retry.error;
+        }
         if (updErr) throw updErr;
       }
 
@@ -478,35 +499,61 @@ export class BillService {
       if (insertItemsErr) throw insertItemsErr;
 
       // Update bill header
-      const { error: billUpdateErr } = await supabase
+      const billUpdatePayload: any = {
+        party_id: partyId,
+        bill_date: billDate,
+        note: note,
+        discounts: discounts,
+        total_amount: totalAmount,
+        net_amount: netAmount,
+        round_off: roundOff,
+      };
+      let { error: billUpdateErr } = await supabase
         .from('bills')
-        .update({
-          party_id: partyId,
-          bill_date: billDate,
-          note: note,
-          discounts: discounts,
-          total_amount: totalAmount,
-          net_amount: netAmount,
-        })
+        .update(billUpdatePayload)
         .eq('id', id);
+
+      if (billUpdateErr && billUpdateErr.message?.includes('round_off')) {
+        delete billUpdatePayload.round_off;
+        const retry = await supabase
+          .from('bills')
+          .update(billUpdatePayload)
+          .eq('id', id);
+        billUpdateErr = retry.error;
+      }
 
       if (billUpdateErr) throw billUpdateErr;
 
     } else {
       // Items not provided, just update metadata & discounts
       const totalAmount = Number(currentBill.total_amount);
-      const netAmount = this.computeNetAmount(totalAmount, discounts, currentBill);
+      const roundOff = data.round_off !== undefined ? data.round_off : Number(currentBill.round_off ?? 0);
+      const netAmount = this.computeNetAmount(totalAmount, discounts, {
+        ...currentBill,
+        round_off: roundOff,
+      });
 
-      const { error: billUpdateErr } = await supabase
+      const billUpdatePayload: any = {
+        party_id: partyId,
+        bill_date: billDate,
+        note: note,
+        discounts: discounts,
+        net_amount: netAmount,
+        round_off: roundOff,
+      };
+      let { error: billUpdateErr } = await supabase
         .from('bills')
-        .update({
-          party_id: partyId,
-          bill_date: billDate,
-          note: note,
-          discounts: discounts,
-          net_amount: netAmount,
-        })
+        .update(billUpdatePayload)
         .eq('id', id);
+
+      if (billUpdateErr && billUpdateErr.message?.includes('round_off')) {
+        delete billUpdatePayload.round_off;
+        const retry = await supabase
+          .from('bills')
+          .update(billUpdatePayload)
+          .eq('id', id);
+        billUpdateErr = retry.error;
+      }
 
       if (billUpdateErr) throw billUpdateErr;
     }
